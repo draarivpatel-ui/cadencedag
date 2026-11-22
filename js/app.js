@@ -2,9 +2,9 @@
   if (typeof module === "object" && module.exports) {
     module.exports = factory();
   } else {
-    root.CadenceDagApp = factory(root.CadenceDagEngine, root.CadenceDagSvg);
+    root.CadenceDagApp = factory(root.CadenceDagEngine, root.CadenceDagSvg, root.CadenceSlaLab, root.CadenceSlaSvg);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Engine, Svg) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Engine, Svg, SlaLab, SlaSvg) {
   "use strict";
 
   const STORAGE_KEY = "cadencedag.user.v1";
@@ -66,7 +66,17 @@
       shockPulse: false,
       // Prerequisite and dependent highlights appear once someone clicks a
       // node, so the first view of the graph leads with the critical path.
-      showRelations: false
+      showRelations: false,
+      // SLA lab workbench settings. A slaTargetMin of 0 means "use the
+      // critical-path lower bound", which is filled in per plan.
+      sla: {
+        workers: 4, failPct: 5, slaTargetMin: 0, seed: 2026, trials: 200, ganttPolicy: "best"
+      },
+      // The comparator and its audit report are cached per (tasks, slip,
+      // settings) key so a re-render never recomputes a Monte Carlo batch
+      // and the on-page digest always matches the downloads (one digest-
+      // stamped report object per state, reused everywhere).
+      slaCache: null
     };
 
     const $ = (id) => d.getElementById(id);
@@ -142,6 +152,23 @@
         stickyStorageNotice = { level: "warning", message: "Saved plan was corrupt; showing the sample plan" };
         setStorageStatus("warning", stickyStorageNotice.message);
         return;
+      }
+      // SLA lab settings persist too; they belong to the workspace rather
+      // than the plan, so they restore even when the saved plan is empty.
+      // Each field falls back on its own.
+      const sl = data.sla && typeof data.sla === "object" ? data.sla : {};
+      const clampSla = (v, lo, hi, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb;
+      };
+      state.sla.workers = Math.round(clampSla(sl.workers, 1, 16, state.sla.workers));
+      state.sla.failPct = Math.round(clampSla(sl.failPct, 0, 60, state.sla.failPct));
+      state.sla.slaTargetMin = Math.round(clampSla(sl.slaTargetMin, 0, 100000, state.sla.slaTargetMin));
+      state.sla.seed = Math.round(clampSla(sl.seed, 0, 4294967295, state.sla.seed));
+      const trials = Number(sl.trials);
+      if ([50, 100, 200, 500, 1000].indexOf(trials) !== -1) state.sla.trials = trials;
+      if (["best", "fifo", "hlfet", "spt", "backoff", "hedge"].indexOf(sl.ganttPolicy) !== -1) {
+        state.sla.ganttPolicy = sl.ganttPolicy;
       }
       // An intentional empty array (every task deleted) is a real state:
       // restore it instead of resurrecting the preset tasks. Only a missing
@@ -227,7 +254,12 @@
           doneTaskIds: state.doneTaskIds.slice(),
           selectedTaskId: state.selectedTaskId,
           settings: planSettings(),
-          startDateIso: state.startDateIso
+          startDateIso: state.startDateIso,
+          sla: {
+            workers: state.sla.workers, failPct: state.sla.failPct,
+            slaTargetMin: state.sla.slaTargetMin, seed: state.sla.seed,
+            trials: state.sla.trials, ganttPolicy: state.sla.ganttPolicy
+          }
         }));
         if (stickyStorageNotice && !booted) {
           // A boot-time save (the restored selection re-persisting) must not
@@ -1372,7 +1404,7 @@
         d.querySelectorAll(".panel").forEach((p) => {
           p.classList.toggle("is-active", p.id === target);
         });
-        if (target === "panel-dag" || target === "panel-risk") render();
+        if (target === "panel-dag" || target === "panel-risk" || target === "panel-sla") render();
       };
       tabs.forEach((tab, idx) => {
         tab.addEventListener("click", () => activate(tab));
@@ -1711,6 +1743,7 @@
         view.addEventListener("hashchange", () => {
           const hash = String(view.location.hash || "");
           if (hash.indexOf("#plan=") === 0) importHash(hash);
+          else if (hash.indexOf("#dag=") === 0) importDagHash(hash);
         });
         let resizeTimer = null;
         view.addEventListener("resize", () => {
@@ -2185,6 +2218,351 @@
       }
     }
 
+    /* ------------------------ SLA lab workbench --------------------- */
+
+    // The workbench cache key covers the remaining graph, the active delay
+    // and every workbench setting, so a changed input always produces a
+    // fresh comparison, digest and Gantt while an unrelated re-render
+    // reuses the same object.
+    function slaKey(remaining) {
+      return JSON.stringify({
+        t: remaining.map((t) => [t.id, t.title, t.durationMin, t.weight, t.deps.join("|")]),
+        s: [state.slipTaskId, state.slipMin],
+        w: [state.sla.workers, state.sla.failPct, state.sla.slaTargetMin,
+          state.sla.seed, state.sla.trials, state.sla.ganttPolicy]
+      });
+    }
+
+    function slaEngineOpts() {
+      return {
+        workers: state.sla.workers,
+        failRate: state.sla.failPct / 100,
+        seed: state.sla.seed,
+        trials: state.sla.trials,
+        slaTargetMin: state.sla.slaTargetMin,
+        slip: activeSlip()
+      };
+    }
+
+    // One cached {comparison, report, ganttSims} bundle per state key. The
+    // report is built once and stamped once, so the on-page chip, the JSON
+    // download, the CSV and the Markdown footer all carry the same digest.
+    function computeSla(remaining) {
+      if (!SlaLab || !remaining.length) return null;
+      const key = slaKey(remaining);
+      if (state.slaCache && state.slaCache.key === key) return state.slaCache;
+      const opts = slaEngineOpts();
+      const comparison = SlaLab.compareSlaPolicies(remaining, opts);
+      const report = SlaLab.buildAuditReport(remaining, Object.assign({}, opts, { comparison }));
+      state.slaCache = { key, comparison, report, ganttSims: new Map() };
+      return state.slaCache;
+    }
+
+    function slaGanttSim(cache, remaining) {
+      const policyId = state.sla.ganttPolicy === "best"
+        ? cache.comparison.bestPolicyId
+        : state.sla.ganttPolicy;
+      if (!cache.ganttSims.has(policyId)) {
+        cache.ganttSims.set(policyId, SlaLab.simulateSchedule(remaining, {
+          policy: policyId,
+          workers: state.sla.workers,
+          failRate: state.sla.failPct / 100,
+          seed: state.sla.seed,
+          slip: activeSlip()
+        }));
+      }
+      return { sim: cache.ganttSims.get(policyId), policyId };
+    }
+
+    function breachPillClass(risk) {
+      if (risk >= 0.5) return "pill-sla-high";
+      if (risk >= 0.15) return "pill-sla-mid";
+      return "pill-sla-low";
+    }
+
+    function renderSlaPanel(remaining) {
+      if (!SlaLab) return;
+      const body = $("sla-compare-body");
+      if (!body) return;
+      const reason = state.tasks.length === 0 ? "The plan is empty." : "All tasks are marked done.";
+      if (!remaining.length) {
+        body.innerHTML = `<tr class="empty-row"><td colspan="9">${escapeHtml(reason)} Load a preset to compare policies.</td></tr>`;
+        const svg = $("svg-sla-gantt");
+        if (svg) while (svg.firstChild) svg.removeChild(svg.firstChild);
+        setText("sla-digest", "sha256 pending");
+        setText("sla-compare-note", reason);
+        setText("sla-gantt-note", "");
+        setText("sla-cp-echo", "-");
+        return;
+      }
+      const cache = computeSla(remaining);
+      if (!cache) return;
+      const cmp = cache.comparison;
+
+      body.innerHTML = "";
+      for (const p of cmp.policies) {
+        const tr = d.createElement("tr");
+        if (p.id === cmp.bestPolicyId) tr.className = "is-best";
+        const tag = p.id === cmp.bestPolicyId ? '<span class="sla-policy-tag">fastest at this seed</span>' : "";
+        tr.innerHTML =
+          `<td class="sla-policy-name">${escapeHtml(p.label)}${tag}</td>` +
+          `<td class="num mono">${p.makespanMin}m</td>` +
+          `<td class="num mono">+${p.overCpMin}m</td>` +
+          `<td class="num mono">${(p.utilization * 100).toFixed(1)}%</td>` +
+          `<td class="num mono">${p.workerHoursMin}m</td>` +
+          `<td class="num mono">${(p.workerHourEfficiency * 100).toFixed(1)}%</td>` +
+          `<td class="num mono">${p.p50Min}m</td>` +
+          `<td class="num mono">${p.p95Min}m</td>` +
+          `<td class="num"><span class="pill-sla ${breachPillClass(p.breachRisk)}">${(p.breachRisk * 100).toFixed(0)}%</span></td>`;
+        body.appendChild(tr);
+      }
+      const bestRow = cmp.policies.find((p) => p.id === cmp.bestPolicyId);
+      setText("sla-compare-note",
+        `${bestRow.label} finishes first at ${bestRow.makespanMin}m under ${cmp.workers} workers and ` +
+        `${Math.round(cmp.failRate * 100)}% transient failures. Bounds: critical path ${cmp.cpMinMin}m, ` +
+        `work/W ${cmp.workBoundMin}m. ${cmp.criticalCount} of ${cmp.taskCount} tasks carry zero slack.`);
+      setText("sla-trials-echo", String(cmp.trials));
+      setText("sla-cp-echo", String(cmp.cpMinMin));
+      setText("sla-digest", `sha256 ${cache.report.sha256}`);
+
+      const { sim, policyId } = slaGanttSim(cache, remaining);
+      if (SlaSvg) SlaSvg.renderSlaGantt($("svg-sla-gantt"), sim);
+      const zeroSlack = cmp.slack.filter((r) => r.critical).length;
+      const retryNote = sim.failCount ? `${sim.failCount} transient failure${sim.failCount === 1 ? "" : "s"} retried` : "no failures at this seed";
+      const hedgeNote = sim.hedgeAttempts ? `, ${sim.hedgeAttempts} hedge attempt${sim.hedgeAttempts === 1 ? "" : "s"} (${sim.cancelledMin}m cancelled)` : "";
+      const label = (SlaLab.SLA_POLICIES.find((p) => p.id === policyId) || {}).label || policyId;
+      setText("sla-gantt-note",
+        `${label}: ${zeroSlack} zero-slack task${zeroSlack === 1 ? "" : "s"} control the ${sim.makespanMin}m finish; ${retryNote}${hedgeNote}.`);
+    }
+
+    function slaReportOrStatus() {
+      const remaining = activeTasks();
+      const cache = computeSla(remaining);
+      if (!cache) {
+        setText("sla-verify-result", "No plan to audit. Load a preset first.");
+        const el = $("sla-verify-result");
+        if (el) { el.classList.remove("is-pass"); el.classList.add("is-fail"); }
+      }
+      return cache;
+    }
+
+    function setSlaResult(ok, message) {
+      const el = $("sla-verify-result");
+      if (!el) return;
+      el.textContent = message;
+      el.classList.toggle("is-pass", ok === true);
+      el.classList.toggle("is-fail", ok === false);
+    }
+
+    function verifyPastedReport() {
+      const input = $("sla-verify-input");
+      const text = input ? input.value : "";
+      const result = SlaLab.verifyAuditText(text);
+      setSlaResult(result.ok === true, result.ok
+        ? `Digest verified: sha256 ${result.digest.slice(0, 20)}... matches the report exactly.`
+        : result.error);
+    }
+
+    function replayPastedReport() {
+      const input = $("sla-verify-input");
+      let report = null;
+      try { report = JSON.parse(input ? input.value : ""); } catch (_err) { report = null; }
+      if (!report) {
+        const cache = slaReportOrStatus();
+        if (!cache) return;
+        report = cache.report;
+      }
+      const result = SlaLab.replayAuditReport(report);
+      setSlaResult(result.ok === true, result.ok
+        ? `Replay passed: all ${result.replayed} policy rows and the bound figures recompute exactly from the embedded plan.`
+        : `Replay failed: ${result.error || result.mismatches.join("; ")}`);
+    }
+
+    // The tamper demo takes a real report (the pasted one when present,
+    // otherwise the live workbench report), changes one figure, and proves
+    // the digest catches the edit.
+    function runTamperCheck() {
+      const input = $("sla-verify-input");
+      let report = null;
+      try { report = JSON.parse(input ? input.value : ""); } catch (_err) { report = null; }
+      if (!report) {
+        const cache = slaReportOrStatus();
+        if (!cache) return;
+        report = cache.report;
+      }
+      const edited = JSON.parse(JSON.stringify(report));
+      if (edited.policies && edited.policies[0] && Number.isFinite(edited.policies[0].makespanMin)) {
+        edited.policies[0].makespanMin += 1;
+      } else {
+        edited.sha256 = "0".repeat(64);
+      }
+      const check = SlaLab.verifyAuditText(JSON.stringify(edited));
+      setSlaResult(check.ok === false,
+        check.ok === false
+          ? "Tamper check passed: editing one figure flipped the digest and the report was rejected."
+          : "Tamper check FAILED: the edited report was still accepted.");
+    }
+
+    function copySlaBookmark() {
+      if (!SlaLab) return;
+      let hash;
+      try {
+        hash = SlaLab.encodeSlaHash({ tasks: state.tasks, settings: state.sla });
+      } catch (err) {
+        showToast(err.message);
+        return;
+      }
+      const view = d.defaultView;
+      const base = view && view.location ? String(view.location.href).split("#")[0] : "";
+      const link = base + hash;
+      setValue("sla-bookmark-url", link);
+      const field = $("sla-bookmark-url");
+      if (field && typeof field.select === "function") field.select();
+      const manual = "Link ready. Press Cmd or Ctrl+C to copy it.";
+      showToast(manual);
+      const clip = view && view.navigator && view.navigator.clipboard;
+      if (clip && typeof clip.writeText === "function") {
+        clip.writeText(link).then(() => showToast("Workbench link copied."), () => showToast(manual));
+      }
+    }
+
+    // A #dag= link restores the whole workbench (tasks plus comparator
+    // settings) as one undoable plan load, then opens the SLA tab.
+    function importDagHash(hash) {
+      if (!SlaLab) return false;
+      const result = SlaLab.decodeSlaHash(hash);
+      clearLocationHash();
+      if (!result.ok) {
+        showError(result.error);
+        showToast(result.error);
+        return false;
+      }
+      const bm = result.bookmark;
+      mutate("Load bookmarked workbench", () => {
+        clearTimerInterval();
+        state.focus = { index: 0, completed: 0, remainingSec: state.focusBlockMin * 60, running: false, intervalId: null, blockKey: null, exhausted: false, deadlineMs: null };
+        state.presetId = "shared";
+        state.tasks = bm.tasks;
+        state.doneTaskIds = [];
+        state.selectedTaskId = bm.tasks[0].id;
+        state.slipTaskId = "";
+        state.slipMin = 0;
+        Object.assign(state.sla, bm.settings);
+      });
+      syncPresetSelect();
+      syncSlaInputs();
+      showError("");
+      persist();
+      populateSlipDropdown();
+      resetFocus(false);
+      fillInspector(state.selectedTaskId);
+      render();
+      activatePanel("panel-sla");
+      showToast(`Loaded a bookmarked workbench with ${bm.tasks.length} tasks.`, true);
+      return true;
+    }
+
+    function activatePanel(panelId) {
+      const tabs = typeof d.querySelectorAll === "function" ? Array.from(d.querySelectorAll(".tab")) : [];
+      const tab = tabs.find((t) => t.getAttribute && t.getAttribute("aria-controls") === panelId);
+      if (tab && typeof tab.click === "function") tab.click();
+    }
+
+    function runSlaSelfTests() {
+      const list = $("selftest-list");
+      const count = $("selftest-count");
+      if (!SlaLab || !list || !count) return;
+      setText("selftest-count", "Running...");
+      const run = SlaLab.runSelfTests();
+      list.innerHTML = "";
+      for (const r of run.results) {
+        const li = d.createElement("li");
+        li.className = r.pass ? "is-pass" : "is-fail";
+        li.innerHTML = `<span class="selftest-mark">${r.pass ? "&#10003;" : "&#10007;"}</span>` +
+          `<span><span class="selftest-name">${escapeHtml(r.name)}</span> ` +
+          `<span class="selftest-detail">${escapeHtml(r.detail)}</span></span>`;
+        list.appendChild(li);
+      }
+      count.textContent = `${run.passed} / ${run.total} passed`;
+      count.classList.toggle("is-pass", run.ok);
+      count.classList.toggle("is-fail", !run.ok);
+    }
+
+    function syncSlaInputs() {
+      setValue("sla-workers-input", String(state.sla.workers));
+      setText("sla-workers-readout", String(state.sla.workers));
+      setValue("sla-fail-input", String(state.sla.failPct));
+      setText("sla-fail-readout", `${state.sla.failPct}%`);
+      setValue("sla-target-input", String(state.sla.slaTargetMin));
+      setValue("sla-seed-input", String(state.sla.seed));
+      setValue("sla-trials-select", String(state.sla.trials));
+      setValue("sla-gantt-policy", state.sla.ganttPolicy);
+    }
+
+    function bindSlaControls() {
+      const rerender = () => { state.slaCache = null; persist(); renderSlaPanel(activeTasks()); };
+      const range = (id, fn) => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener("input", () => { fn(el.value); renderSlaPanel(activeTasks()); });
+        el.addEventListener("change", () => { fn(el.value); rerender(); });
+      };
+      range("sla-workers-input", (v) => {
+        const n = Math.round(Number(v));
+        state.sla.workers = Number.isFinite(n) ? Math.max(1, Math.min(16, n)) : 4;
+        setText("sla-workers-readout", String(state.sla.workers));
+        state.slaCache = null;
+      });
+      range("sla-fail-input", (v) => {
+        const n = Math.round(Number(v));
+        state.sla.failPct = Number.isFinite(n) ? Math.max(0, Math.min(60, n)) : 0;
+        setText("sla-fail-readout", `${state.sla.failPct}%`);
+        state.slaCache = null;
+      });
+      const onSettle = (id, fn) => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener("change", () => { fn(el.value); rerender(); });
+      };
+      onSettle("sla-target-input", (v) => {
+        const n = Math.round(Number(v));
+        state.sla.slaTargetMin = v === "" || !Number.isFinite(n) ? 0 : Math.max(0, Math.min(100000, n));
+      });
+      onSettle("sla-seed-input", (v) => {
+        const n = Math.round(Number(v));
+        state.sla.seed = v === "" || !Number.isFinite(n) ? 2026 : Math.max(0, Math.min(4294967295, n));
+      });
+      onSettle("sla-trials-select", (v) => {
+        const n = Number(v);
+        state.sla.trials = [50, 100, 200, 500, 1000].indexOf(n) === -1 ? 200 : n;
+      });
+      onSettle("sla-gantt-policy", (v) => {
+        state.sla.ganttPolicy = ["best", "fifo", "hlfet", "spt", "backoff", "hedge"].indexOf(v) === -1 ? "best" : v;
+      });
+
+      const bindClick = (id, fn) => {
+        const el = $(id);
+        if (el) el.addEventListener("click", fn);
+      };
+      bindClick("btn-audit-json", () => {
+        const cache = slaReportOrStatus();
+        if (cache) triggerDownload("cadencedag_sla_audit.json", SlaLab.auditJson(cache.report), "application/json");
+      });
+      bindClick("btn-audit-csv", () => {
+        const cache = slaReportOrStatus();
+        if (cache) triggerDownload("cadencedag_sla_audit.csv", SlaLab.auditCsv(cache.report), "text/csv");
+      });
+      bindClick("btn-audit-md", () => {
+        const cache = slaReportOrStatus();
+        if (cache) triggerDownload("cadencedag_sla_audit.md", SlaLab.auditMarkdown(cache.report), "text/markdown");
+      });
+      bindClick("btn-sla-bookmark", copySlaBookmark);
+      bindClick("btn-sla-verify", verifyPastedReport);
+      bindClick("btn-sla-replay", replayPastedReport);
+      bindClick("btn-sla-tamper", runTamperCheck);
+      bindClick("btn-selftest-run", runSlaSelfTests);
+    }
+
     // One explicit empty-state pass across every surface: KPIs, banner,
     // canvases, tables, inspector and timer. No stale numbers survive.
     function renderEmptyState(reason) {
@@ -2226,6 +2604,7 @@
       renderAdvisor([]);
       renderNewTaskChips();
       renderWhatIf();
+      renderSlaPanel([]);
       const printBody = $("print-body");
       if (printBody) printBody.innerHTML = "";
       setText("print-summary", reason);
@@ -2361,6 +2740,7 @@
       renderComparisonStrip();
       renderNextAction(res);
       renderRiskPanel(remaining);
+      renderSlaPanel(remaining);
       renderAdvisor(remaining);
       renderNewTaskChips();
       renderPrintPlan(schedule);
@@ -2401,6 +2781,8 @@
       bindInputs();
       bindStudioControls();
       bindSelection();
+      bindSlaControls();
+      syncSlaInputs();
       syncHistoryButtons();
       // A stale persisted selection (task deleted before reload) already
       // fell back during loadPersisted; sync the inspector to whatever exists.
@@ -2413,22 +2795,31 @@
       const view = d.defaultView;
       const hash = view && view.location ? String(view.location.hash || "") : "";
       if (hash.indexOf("#plan=") === 0) importHash(hash);
+      else if (hash.indexOf("#dag=") === 0) importDagHash(hash);
       booted = true;
     }
 
     return { init, render, applyPreset, state, utcOffsetFor, utcOffsetMin,
       selectTask, saveTaskEdits, deleteSelectedTask, toggleDone,
       completeBlock, skipBlock, resetFocus, comparePolicies: () => Engine.comparePolicies(activeTasks()),
-      undo, redo, applyCrash, shockSelected, clearDelay, importHash, shareHash, handleKey, toggleTimer,
+      undo, redo, applyCrash, shockSelected, clearDelay, importHash, importDagHash, shareHash, handleKey, toggleTimer,
       canUndo: () => history.canUndo(), canRedo: () => history.canRedo() };
   }
+
+  const api = { createController, escapeHtml };
 
   if (typeof document !== "undefined") {
     document.addEventListener("DOMContentLoaded", () => {
       const ctrl = createController(document);
-      if (ctrl) ctrl.init();
+      if (ctrl) {
+        ctrl.init();
+        // Keep a handle on the live controller so in-page tooling (audit
+        // exports, the self-test panel, console debugging) can read real
+        // plan state instead of rebuilding it.
+        api.controller = ctrl;
+      }
     });
   }
 
-  return { createController, escapeHtml };
+  return api;
 });

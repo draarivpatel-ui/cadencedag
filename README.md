@@ -51,6 +51,19 @@ A badge in the top bar shows `Saved locally` after every write, and switches to 
 
 Shared links are treated as hostile input. The decoder accepts only a fixed positional format, checks every field against an allowlist, rejects reserved ids such as `__proto__` and `constructor`, rejects markup and control characters in titles, caps sizes, and validates the graph before anything reaches the plan.
 
+### SLA lab
+
+The fifth tab turns the planner into a scheduling-policy workbench: five deterministic worker-pool policies race each other on the same plan under the same seeded bad luck.
+
+- **Five scheduling policies.** FIFO ready queue, critical-path-first (HLFET b-level priority), shortest processing time, priority ordering with exponential retry backoff, and a speculative hedge that duplicates a live task at most once and cancels the loser when the first attempt finishes.
+- **Finite worker pools and seeded failures.** One to sixteen workers share the ready queue; each attempt's transient-failure outcome is a pure function of (seed, task id, attempt ordinal), so failure history is schedule-independent and Monte Carlo trials replay exactly.
+- **Full metric set.** Per policy: makespan, over-CP gap, worker utilization, worker-hours, worker-hour efficiency, seeded Monte Carlo p50/p95/mean/max, SLA breach count and breach risk. The comparison prints the two lower bounds it can never beat: `makespan >= critical path` and `makespan >= total work / workers`.
+- **Worker-lane Gantt.** An SVG lane per worker draws real attempts, retries, failures, hedges, cancellations and idle gaps; zero-slack critical attempts are highlighted so the tasks that control the finish stand out.
+- **Checksummed audit exports.** One click each writes a JSON, CSV or Markdown audit report stamped with a FIPS 180-4 SHA-256 digest (unkeyed tamper detection, honestly labeled, not a signature). CSV cells are formula-injection escaped.
+- **In-page verification.** Paste any exported report to verify its digest, replay it to recompute every figure from the embedded plan and settings, or run the tamper demo that edits one number and proves the digest catches it.
+- **`#dag=` bookmarks.** `Copy SLA bookmark` encodes the tasks and every workbench setting into a URL fragment; opening it restores the whole workbench as one undoable step. Malformed, oversized, cyclic and out-of-range bookmarks are rejected.
+- **Self-tests.** `Run self-tests` exercises 16 invariants live in the page: topological order, makespan lower bounds, non-negative slack, worker-scaling monotonicity for the list policies, CSV escaping, tamper detection and SHA-256 known answers.
+
 ### Presets and the secret mascot
 
 Five hand written presets ship with the page, and the **Capybara Habitat Rescue** opens first: a flooded capybara habitat rebuilt as a nine task dependency graph with an evacuation ramp, a veterinary check and a reopen gate. The Capybara Chief Slack Auditor explains what the numbers mean in plain words, balances a tangerine beside the graph, It worries when a delay pushes the finish, cheers when critical work clears, hops for completed focus blocks, and throws a tangerine party if you pet it five times. All of its motion respects `prefers-reduced-motion`.
@@ -63,10 +76,12 @@ Node.js 18 or newer is sufficient. No install is needed.
 npm test
 ```
 
-That expands to `node --test tests/*.test.js` and passes **261 tests, 0 failed, 0 skipped, 0 cancelled**:
+That expands to `node --test tests/*.test.js` and passes **545 tests, 0 failed, 0 skipped, 0 cancelled**:
 
 | Suite | Tests | Coverage |
 | --- | --- | --- |
+| `tests/sla-lab.test.js` | 258 | SLA lab engine: SHA-256 known answers, seeded RNG, backoff growth and cap, simulator precedence/worker/lower-bound invariants, retry and hedge mechanics, keyed failure rolls, Monte Carlo statistics, five-policy comparator and worker-scaling monotonicity, CSV injection escaping, audit digest stability, tamper detection, replay, `#dag=` bookmark round-trips and rejection cases, self-test block |
+| `tests/sla-ui.test.js` | 26 | SLA workbench controller and DOM harness: fifth tab wiring, slider and select binding, comparator render, Gantt policy switch, export clicks, verify/replay/tamper flows, bookmark import at boot and at runtime, corrupt-bookmark rejection, persisted settings restore, empty and completed plan states |
 | `tests/studio.test.js` | 97 | Crash advisor (checked against full re-solves and an independent brute-force search), new bottleneck detection, tied chains, split rewiring, graph queries, shockwave tracing, undo and redo, share link round trips, 44 hostile links, deterministic fuzzing, keyboard shortcuts, XSS sinks, print plan, capybara reactions |
 | `tests/wave1.test.js` | 35 | Exact DP path counts (2^60 chains counted, never materialized), delay-aware telemetry, Bottleneck Lab crossovers verified against full re-solves, verifyPlan invariants, absolute-deadline timer, per-day DST offsets, inspector freshness, storage status states, settings persistence and undo, input defenses, UTF-8 ICS folding |
 | `tests/qa-fixes.test.js` | 27 | Timer block durations, preset switch recovery, empty-state persistence, delay propagation, 120 work minutes labeling, break and budget clamping, DST anchoring, strict ICS validation, exact-float boundaries |
@@ -83,6 +98,14 @@ Syntax verification:
 ```sh
 for f in js/*.js tests/*.js; do node --check "$f" || exit 1; done
 ```
+
+Headless Chromium audit (zero dependencies, Node 22 or newer for the native WebSocket):
+
+```sh
+node cdg-audit.mjs .
+```
+
+It serves the folder locally, drives headless Chrome at 1440x900 and 390x844 with real pointer clicks, and passes **50 checks**: zero console errors, zero uncaught exceptions, zero external network requests, no horizontal overflow, the five-policy comparator, worker and failure sliders, the zero-slack Gantt, all three exports, verify/replay/tamper, the `#dag=` bookmark round-trip, and the 16-check self-test panel.
 
 ## Engine API
 
@@ -103,6 +126,24 @@ const schedule = E.scheduleWorkflow(wf, { focusBlockMin: 25, breakMin: 5 });
 const ics = E.exportScheduleToIcs(schedule, 'My Focus Plan');
 ```
 
+## SLA lab API
+
+```js
+const S = require('./js/sla-lab.js');
+
+const cmp = S.compareSlaPolicies(wf, { workers: 4, failRate: 0.05, seed: 2026, trials: 200 });
+const sim = S.simulateSchedule(wf, { policy: 'hlfet', workers: 4, failRate: 0.05, seed: 7 });
+const mc = S.monteCarloMakespans(wf, { policy: 'fifo', workers: 4, slaTargetMin: cmp.cpMinMin });
+const hex = S.sha256Hex('abc');
+const report = S.buildAuditReport(wf, { workers: 4, failRate: 0.05, seed: 2026 });
+const json = S.auditJson(report);       // also auditCsv(report), auditMarkdown(report)
+const verdict = S.verifyAuditText(json);
+const replay = S.replayAuditReport(report);
+const hash = S.encodeSlaHash({ tasks: wf, settings: { workers: 4, failPct: 5, slaTargetMin: 0, seed: 2026, trials: 200, ganttPolicy: 'best' } });
+const back = S.decodeSlaHash(hash);
+const selfTests = S.runSelfTests();
+```
+
 All internal units are minutes. Timestamps in `.ics` output are UTC.
 
 ## Honest scope
@@ -111,6 +152,10 @@ All internal units are minutes. Timestamps in `.ics` output are UTC.
 - A split assumes the task divides into two equal parallel halves, each carrying a fixed 5 minute handoff. Real tasks may not divide that cleanly.
 - Critical path timing assumes enough people to run parallel tasks. The worker swimlanes show the effect of a fixed team.
 - The risk sweep is a deterministic one-task-at-a-time delay test, not a Monte Carlo simulation.
+- The SLA lab is a simulation of an idealized model: constant per-attempt durations, a seeded i.i.d. transient-failure roll per attempt, instant preemption-free retries after backoff, and one hedge duplicate per task. It compares policies inside the model; it is not a measured forecast for a real team.
+- Speculative-hedge makespans can be non-monotonic in worker count when failures are enabled: more idle capacity speculates on different tasks, which changes which retries prove necessary. The four list policies are strictly monotonic; the report says so plainly.
+- The SHA-256 audit digest is an unkeyed checksum for tamper detection only. It is not an HMAC, not a signature, and proves no authorship.
+- SLA breach risk comes from nearest-rank percentiles over 50 to 2000 seeded trials, so small differences between policies can sit inside sampling noise; raise the trial count before treating a gap as real.
 - All five preset workflows and their weights are illustrative, not measured project data; the Capybara Habitat Rescue is a teaching example, not a real wildlife operation.
 - The `.ics` output is structurally validated by the shipped validator. It has not been imported into an external calendar client.
 - Undo history lasts for the current page session. The plan itself persists in `localStorage`.
@@ -119,12 +164,15 @@ All internal units are minutes. Timestamps in `.ics` output are UTC.
 ## Project layout
 
 ```
-index.html         the studio view and four detail tabs
+index.html         the studio view and five detail tabs
 styles.css         instrument theme, responsive layout, motion and print plan
 js/dag-engine.js   CPM, crash advisor, shockwave, history, share links, schedulers, risk, ICS
+js/sla-lab.js      SLA policy simulator, Monte Carlo, SHA-256, audit reports, #dag= codec, self-tests
 js/ui-dag.js       SVG DAG, Gantt and worker swimlane renderers
+js/ui-sla.js       worker-lane SLA Gantt renderer
 js/app.js          controller, inspector, timer, shortcuts, sharing, exports
-tests/             ten node:test files
+cdg-audit.mjs      headless-Chromium audit at desktop and mobile viewports
+tests/             twelve node:test files
 video/             demo narration and recording steps
 ```
 

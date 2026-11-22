@@ -20,13 +20,14 @@ test("UI 01: HTML5 doctype, language, charset and viewport", () => {
   assert.match(html, /name="viewport"/);
 });
 
-test("UI 02: all ids are unique and the four tabs resolve to panels", () => {
+test("UI 02: all ids are unique and the five tabs resolve to panels", () => {
   const ids = idList();
   assert.equal(new Set(ids).size, ids.length);
   const set = new Set(ids);
   for (const [tab, panel] of [
     ["tab-dag", "panel-dag"], ["tab-nodes", "panel-nodes"],
-    ["tab-blocks", "panel-blocks"], ["tab-risk", "panel-risk"]
+    ["tab-blocks", "panel-blocks"], ["tab-risk", "panel-risk"],
+    ["tab-sla", "panel-sla"]
   ]) {
     assert.ok(set.has(tab) && set.has(panel));
     assert.match(html, new RegExp(`id="${tab}"[^>]*aria-controls="${panel}"`));
@@ -41,10 +42,10 @@ test("UI 03: every label[for] resolves to a real control", () => {
   for (const id of fors) assert.ok(set.has(id), `unresolved label #${id}`);
 });
 
-test("UI 04: all three scripts load in dependency order", () => {
+test("UI 04: all five scripts load in dependency order", () => {
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
-  assert.deepEqual(scripts, ["js/dag-engine.js", "js/ui-dag.js", "js/app.js"]);
-  assert.ok(scripts.length === 3);
+  assert.deepEqual(scripts, ["js/dag-engine.js", "js/sla-lab.js", "js/ui-dag.js", "js/ui-sla.js", "js/app.js"]);
+  assert.ok(scripts.length === 5);
   for (const rel of scripts) assert.ok(fs.existsSync(path.join(ROOT, rel)));
 });
 
@@ -120,7 +121,8 @@ test("UI 11: diagnostics JSON has stable keys across parameter changes", () => {
 
 test("UI 12: no em-dashes or en-dashes in shipped text files", () => {
   for (const rel of ["index.html", "styles.css", "js/app.js", "js/dag-engine.js",
-                     "js/ui-dag.js", "tests/dom-smoke.test.js", "tests/advanced.test.js"]) {
+                     "js/ui-dag.js", "js/sla-lab.js", "js/ui-sla.js",
+                     "tests/dom-smoke.test.js", "tests/advanced.test.js"]) {
     const txt = fs.readFileSync(path.join(ROOT, rel), "utf8");
     assert.equal(/[\u2013\u2014]/.test(txt), false, `${rel} contains a forbidden dash`);
   }
@@ -136,7 +138,7 @@ test("UI 13: no forbidden vendor or disclosure terms in shipped text files", () 
   ];
   const names = codes.map(cs => String.fromCharCode.apply(null, cs));
   const banned = new RegExp("\\b(?:" + names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "i");
-  for (const rel of ["index.html", "styles.css", "js/app.js", "js/dag-engine.js", "js/ui-dag.js"]) {
+  for (const rel of ["index.html", "styles.css", "js/app.js", "js/dag-engine.js", "js/ui-dag.js", "js/sla-lab.js", "js/ui-sla.js"]) {
     const txt = fs.readFileSync(path.join(ROOT, rel), "utf8");
     for (const [i, line] of txt.split("\n").entries()) {
       assert.equal(banned.test(line), false, `${rel}:${i + 1}`);

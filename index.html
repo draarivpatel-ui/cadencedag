@@ -274,6 +274,7 @@
       <button class="tab" role="tab" id="tab-nodes" aria-selected="false" aria-controls="panel-nodes" type="button" tabindex="-1">Slack Table</button>
       <button class="tab" role="tab" id="tab-blocks" aria-selected="false" aria-controls="panel-blocks" type="button" tabindex="-1">Focus Timer</button>
       <button class="tab" role="tab" id="tab-risk" aria-selected="false" aria-controls="panel-risk" type="button" tabindex="-1">Risk &amp; Workers</button>
+      <button class="tab" role="tab" id="tab-sla" aria-selected="false" aria-controls="panel-sla" type="button" tabindex="-1">SLA Lab</button>
     </div>
 
     <div id="panel-dag" class="panel is-active" role="tabpanel" aria-labelledby="tab-dag">
@@ -459,6 +460,117 @@
         <p id="ics-validate-result" class="status-line ics-result" role="status"></p>
       </div>
     </div>
+
+    <div id="panel-sla" class="panel" role="tabpanel" aria-labelledby="tab-sla">
+      <div class="card">
+        <div class="card-head">
+          <h2>Worker-pool policy comparator</h2>
+          <div class="field field-inline">
+            <label for="sla-gantt-policy">Gantt policy</label>
+            <select id="sla-gantt-policy">
+              <option value="best">Fastest policy (auto)</option>
+              <option value="fifo">FIFO ready queue</option>
+              <option value="hlfet">Critical-path first (HLFET)</option>
+              <option value="spt">Shortest processing time</option>
+              <option value="backoff">Priority + backoff retry</option>
+              <option value="hedge">Speculative hedge</option>
+            </select>
+          </div>
+        </div>
+        <div class="sla-controls">
+          <div class="field">
+            <label for="sla-workers-input">Worker pool <span id="sla-workers-readout" class="mono sla-readout">4</span></label>
+            <input id="sla-workers-input" type="range" min="1" max="16" step="1" value="4">
+          </div>
+          <div class="field">
+            <label for="sla-fail-input">Transient failure rate <span id="sla-fail-readout" class="mono sla-readout">5%</span></label>
+            <input id="sla-fail-input" type="range" min="0" max="60" step="1" value="5">
+          </div>
+          <div class="field field-inline">
+            <label for="sla-target-input">SLA target (min)</label>
+            <input id="sla-target-input" type="number" min="0" max="100000" step="5" value="0">
+          </div>
+          <div class="field field-inline">
+            <label for="sla-seed-input">Seed</label>
+            <input id="sla-seed-input" type="number" min="0" max="4294967295" step="1" value="2026">
+          </div>
+          <div class="field field-inline">
+            <label for="sla-trials-select">Monte Carlo trials</label>
+            <select id="sla-trials-select">
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="200" selected>200</option>
+              <option value="500">500</option>
+              <option value="1000">1000</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="sla-table">
+            <caption class="visually-hidden">Five deterministic scheduling policies compared under the same worker pool</caption>
+            <thead>
+              <tr><th>Policy</th><th class="num">Makespan</th><th class="num">Over CP</th><th class="num">Util</th><th class="num">Worker-h</th><th class="num">Efficiency</th><th class="num">p50</th><th class="num">p95</th><th class="num">SLA breach</th></tr>
+            </thead>
+            <tbody id="sla-compare-body"></tbody>
+          </table>
+        </div>
+        <p class="footnote">Deterministic finite-worker list scheduling in minutes; every policy sees the same seeded failure stream. p50 and p95 are nearest-rank percentiles over <span id="sla-trials-echo">200</span> seeded Monte Carlo trials, and breach risk is the share of trials missing the SLA target (a target of 0 falls back to the critical-path lower bound <span id="sla-cp-echo" class="mono">-</span>m). Worker-hour efficiency counts useful task minutes against every occupied worker-hour, failed and cancelled speculative attempts included.</p>
+        <p id="sla-compare-note" class="status-line" role="status"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Zero-slack critical-path Gantt</h2>
+          <span id="sla-gantt-note" class="model-note"></span>
+        </div>
+        <div class="chart-scroll"><svg id="svg-sla-gantt" class="chart-svg" viewBox="0 0 800 200" role="img" aria-label="Worker lane Gantt chart highlighting zero-slack critical tasks"></svg></div>
+        <ul class="legend legend-below" aria-label="SLA Gantt legend">
+          <li><i class="swatch swatch-critical"></i>Zero-slack task (controls the deadline)</li>
+          <li><i class="swatch swatch-float"></i>Buffered task (slack &gt; 0)</li>
+          <li><i class="swatch swatch-hedge"></i>Speculative hedge attempt</li>
+          <li><i class="swatch swatch-failed"></i>Failed attempt (retried)</li>
+          <li><i class="swatch swatch-ghost"></i>Cancelled speculation or idle</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2>Checksummed schedule audit</h2>
+        <span class="model-note">Every export carries an unkeyed FIPS 180-4 SHA-256 digest for tamper detection only; it is not a signature and proves nothing about authorship. Paste a JSON report to verify its digest, or replay it to recompute every recorded figure against the embedded plan.</span>
+        <div class="audit-head">
+          <span id="sla-digest" class="digest-chip mono" role="status">sha256 pending</span>
+        </div>
+        <div class="btn-row">
+          <button id="btn-audit-json" class="btn" type="button">Download JSON report</button>
+          <button id="btn-audit-csv" class="btn" type="button">Download CSV</button>
+          <button id="btn-audit-md" class="btn" type="button">Download Markdown</button>
+          <button id="btn-sla-bookmark" class="btn" type="button">Bookmark workbench</button>
+        </div>
+        <div class="field">
+          <label for="sla-bookmark-url">Workbench link</label>
+          <input id="sla-bookmark-url" class="share-url mono" type="text" readonly placeholder="#dag= link appears here">
+        </div>
+        <div class="field">
+          <label for="sla-verify-input">Paste a JSON audit report to verify</label>
+          <textarea id="sla-verify-input" class="audit-input mono" rows="5" spellcheck="false" placeholder='{"format":"cadencedag-sla-audit", ...}'></textarea>
+        </div>
+        <div class="btn-row">
+          <button id="btn-sla-verify" class="btn" type="button">Verify digest</button>
+          <button id="btn-sla-replay" class="btn" type="button">Replay figures</button>
+          <button id="btn-sla-tamper" class="btn" type="button">Tamper check</button>
+        </div>
+        <p id="sla-verify-result" class="status-line audit-result" role="status"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>In-page self-tests</h2>
+          <button id="btn-selftest-run" class="btn" type="button">Run Self-Tests</button>
+        </div>
+        <p class="model-note">Runs the shipped engine, simulator, digest and bookmark code live in this page: topological order and cycle rejection, makespan lower bounds (makespan never below the critical path or work per worker), non-negative slack with a zero-slack critical path, worker-scaling monotonicity, precedence and capacity checks, seeded Monte Carlo reproducibility, CSV formula-injection escaping, FIPS 180-4 known answers, tamper detection and bookmark round-trip.</p>
+        <p id="selftest-count" class="selftest-count mono" role="status">Not run yet</p>
+        <ol id="selftest-list" class="selftest-list"></ol>
+      </div>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite">
@@ -488,7 +600,9 @@
   </section>
 
   <script src="js/dag-engine.js"></script>
+  <script src="js/sla-lab.js"></script>
   <script src="js/ui-dag.js"></script>
+  <script src="js/ui-sla.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
