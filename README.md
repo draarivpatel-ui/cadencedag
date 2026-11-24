@@ -76,13 +76,13 @@ Node.js 18 or newer is sufficient. No install is needed.
 npm test
 ```
 
-That expands to `node --test tests/*.test.js` and passes **545 tests, 0 failed, 0 skipped, 0 cancelled**:
+That expands to `node --test tests/*.test.js` and passes **553 tests, 0 failed, 0 skipped, 0 cancelled**:
 
 | Suite | Tests | Coverage |
 | --- | --- | --- |
 | `tests/sla-lab.test.js` | 258 | SLA lab engine: SHA-256 known answers, seeded RNG, backoff growth and cap, simulator precedence/worker/lower-bound invariants, retry and hedge mechanics, keyed failure rolls, Monte Carlo statistics, five-policy comparator and worker-scaling monotonicity, CSV injection escaping, audit digest stability, tamper detection, replay, `#dag=` bookmark round-trips and rejection cases, self-test block |
 | `tests/sla-ui.test.js` | 26 | SLA workbench controller and DOM harness: fifth tab wiring, slider and select binding, comparator render, Gantt policy switch, export clicks, verify/replay/tamper flows, bookmark import at boot and at runtime, corrupt-bookmark rejection, persisted settings restore, empty and completed plan states |
-| `tests/studio.test.js` | 97 | Crash advisor (checked against full re-solves and an independent brute-force search), new bottleneck detection, tied chains, split rewiring, graph queries, shockwave tracing, undo and redo, share link round trips, 44 hostile links, deterministic fuzzing, keyboard shortcuts, XSS sinks, print plan, capybara reactions |
+| `tests/studio.test.js` | 98 | Crash advisor (checked against full re-solves and an independent brute-force search), new bottleneck detection, tied chains, split rewiring, graph queries, shockwave tracing, undo and redo, share link round trips, 44 hostile links, deterministic fuzzing, keyboard shortcuts, XSS sinks, print plan, capybara reactions |
 | `tests/wave1.test.js` | 35 | Exact DP path counts (2^60 chains counted, never materialized), delay-aware telemetry, Bottleneck Lab crossovers verified against full re-solves, verifyPlan invariants, absolute-deadline timer, per-day DST offsets, inspector freshness, storage status states, settings persistence and undo, input defenses, UTF-8 ICS folding |
 | `tests/qa-fixes.test.js` | 27 | Timer block durations, preset switch recovery, empty-state persistence, delay propagation, 120 work minutes labeling, break and budget clamping, DST anchoring, strict ICS validation, exact-float boundaries |
 | `tests/advanced.test.js` | 28 | Critical chain enumeration, multi-worker ledger, deterministic risk sweep, ICS validation, local wall-clock starts, plan telemetry, cross-preset regressions |
@@ -92,6 +92,7 @@ That expands to `node --test tests/*.test.js` and passes **545 tests, 0 failed, 
 | `tests/ui-dag.test.js` | 3 | SVG markers, edges, selected stroke, tooltips, Gantt ticks, float bars and worker swimlanes |
 | `tests/dom-smoke.test.js` | 1 | Shipped HTML loaded into a DOM stub with every control exercised |
 | `tests/wave2.test.js` | 23 | Wave 2 regressions: crossover curves re-solved under active delay, disconnected islands, share-link cycles and size caps, fractional durations, restored prerequisites, split verification, timer queue rebase and exhaustion, corrupt and invalid restore states, stale shared-plan option, parked delay honesty, slip-aware delay sweep, sub-second ICS events |
+| `tests/l510-revamp.test.js` | 7 | Calendar-date, day-start and timezone boundaries, astral-safe share titles, malformed UTF-8 bookmark rejection, disabled-button contrast and functional text size |
 
 Syntax verification:
 

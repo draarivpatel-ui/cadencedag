@@ -90,6 +90,41 @@
     return Number.isFinite(n) ? n : fallback;
   }
 
+  function strictFiniteOption(value, fallback, name) {
+    if (value === undefined || value === null) return fallback;
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new RangeError(`${name} must be finite`);
+    return n;
+  }
+
+  function parseIsoDateStrict(value) {
+    const text = String(value || "");
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!match) throw new RangeError("startDateIso must be a valid calendar date in yyyy-mm-dd form");
+    const y = Number(match[1]), m = Number(match[2]), d = Number(match[3]);
+    const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+    const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (y < 1 || m < 1 || m > 12 || d < 1 || d > monthDays[m - 1]) {
+      throw new RangeError("startDateIso must be a valid calendar date in yyyy-mm-dd form");
+    }
+    return [y, m, d];
+  }
+
+  function utcMsForDate(y, m, d, hour, minute, second, millisecond) {
+    const date = new Date(Date.UTC(y, m - 1, d, hour, minute, second, millisecond));
+    // Date.UTC maps years 0 through 99 onto 1900 through 1999. Restoring the
+    // full year keeps four-digit ISO dates honest at the calendar boundary.
+    date.setUTCFullYear(y);
+    return date.getTime();
+  }
+
+  function checkedUtcOffset(value, name) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new RangeError(`${name} must be finite`);
+    if (Math.abs(n) > 840) throw new RangeError(`${name} must be within 14 hours of UTC`);
+    return n;
+  }
+
   function cloneTasks(tasks) {
     if (!Array.isArray(tasks)) throw new Error("Tasks must be an array");
     if (tasks.some((t) => !t || typeof t !== "object" || Array.isArray(t))) {
@@ -294,8 +329,7 @@
     // between blocks), not a missing value.
     const breakMin = opts.breakMin === undefined || opts.breakMin === null
       ? 5 : Math.max(0, numOr(opts.breakMin, 5));
-    const dayStartHour = opts.dayStartHour === undefined || opts.dayStartHour === null
-      ? 9 : numOr(opts.dayStartHour, 9);
+    const dayStartHour = strictFiniteOption(opts.dayStartHour, 9, "dayStartHour");
     // The daily budget is a hard cap on focus work per day, independent of the
     // focus block length. A 90m block still stops at the remaining budget, so
     // a 70m task on a 60m budget schedules 60m on day 1 and 10m on day 2
@@ -372,28 +406,36 @@
     }
 
     // Map serial taskTimeline into concrete Pomodoro focus & break blocks across days
-    const [baseY, baseM, baseD] = startDateIso.split("-").map(Number);
+    const [baseY, baseM, baseD] = parseIsoDateStrict(startDateIso);
+    const checkedDayStartHour = strictFiniteOption(dayStartHour, 9, "dayStartHour");
+    if (checkedDayStartHour < 0 || checkedDayStartHour >= 24) {
+      throw new RangeError("dayStartHour must be at least 0 and less than 24");
+    }
     // dayStartHour is wall-clock time. utcOffsetMin follows Date#getTimezoneOffset
     // (minutes to add to local time to reach UTC; 360 in US Central standard
     // time), so 9:00 local becomes 15:00Z there. The default 0 keeps Node runs
     // deterministic and treats the start hour as UTC.
-    const utcOffsetMin = opts.utcOffsetMin === undefined || opts.utcOffsetMin === null
-      ? 0 : numOr(opts.utcOffsetMin, 0);
+    const utcOffsetMin = opts.utcOffsetMin === undefined || opts.utcOffsetMin === null || typeof opts.utcOffsetMin === "function"
+      ? 0 : checkedUtcOffset(opts.utcOffsetMin, "utcOffsetMin");
     // Each day anchors its own local wall-clock start via calendar date
     // arithmetic. Adding fixed 86,400,000 ms drifts an hour across daylight
     // saving transitions; Date.UTC(y, m, d + dayIdx, h, min) keeps 09:00
     // local on every calendar day. utcOffsetMin may be a number (one zone for
     // the whole plan) or a function(dayIndex) so callers can hand the true
     // per-day offset when DST shifts mid-plan.
-    const baseOffsetH = Math.floor(dayStartHour);
-    const baseOffsetM = Math.round((dayStartHour % 1) * 60);
+    const dayStartMs = Math.round(checkedDayStartHour * 3600000);
+    if (dayStartMs >= 86400000) throw new RangeError("dayStartHour must resolve before midnight");
+    const baseOffsetH = Math.floor(dayStartMs / 3600000);
+    const baseOffsetM = Math.floor((dayStartMs % 3600000) / 60000);
+    const baseOffsetS = Math.floor((dayStartMs % 60000) / 1000);
+    const baseOffsetMsPart = dayStartMs % 1000;
     const offsetForDay = typeof opts.utcOffsetMin === "function"
-      ? (dayIdx) => numOr(opts.utcOffsetMin(dayIdx), 0)
+      ? (dayIdx) => checkedUtcOffset(opts.utcOffsetMin(dayIdx), "utcOffsetMin")
       : () => utcOffsetMin;
     const dayAnchorMs = (dayIdx) => {
       // Calendar-date arithmetic in the offset zone, so month lengths and
       // leap years stay exact without any 86400000 multiplication.
-      const localMs = Date.UTC(baseY || 2026, (baseM || 11) - 1, (baseD || 16) + dayIdx, baseOffsetH, baseOffsetM, 0);
+      const localMs = utcMsForDate(baseY, baseM, baseD + dayIdx, baseOffsetH, baseOffsetM, baseOffsetS, baseOffsetMsPart);
       return localMs + offsetForDay(dayIdx) * 60000;
     };
 
@@ -1311,7 +1353,7 @@
   const SHARE_RESERVED_IDS = new Set(["constructor", "prototype", "hasownproperty", "isprototypeof", "tostring", "valueof", "tolocalestring"]);
   // Control characters, bidirectional overrides and angle brackets never
   // travel inside a link.
-  const SHARE_TITLE_BLOCKED = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩<>]/g;
+  const SHARE_TITLE_BLOCKED = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069<>]/g;
   const SHARE_POLICIES = ["wspt", "critical", "shortest"];
   const SHARE_SETTINGS = [[15, 90, 25], [0, 30, 5], [60, 720, 300], [1, 8, 3]];
   const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -1348,7 +1390,8 @@
   }
 
   function cleanShareTitle(title, fallback) {
-    const clean = String(title == null ? "" : title).replace(SHARE_TITLE_BLOCKED, "").trim().slice(0, SHARE_LIMITS.titleChars).trim();
+    const stripped = String(title == null ? "" : title).replace(SHARE_TITLE_BLOCKED, "").trim();
+    const clean = Array.from(stripped).slice(0, SHARE_LIMITS.titleChars).join("").trim();
     return clean || fallback;
   }
 
@@ -1422,7 +1465,7 @@
       const [id, title, durationMin, weight, category, depIdx] = row;
       if (!isShareId(id) || seen.has(id)) return reject("This share link has an invalid task id.");
       seen.add(id);
-      if (typeof title !== "string" || !title || title.length > SHARE_LIMITS.titleChars || cleanShareTitle(title, "") !== title) {
+      if (typeof title !== "string" || !title || Array.from(title).length > SHARE_LIMITS.titleChars || cleanShareTitle(title, "") !== title) {
         return reject("This share link has an unsafe task title.");
       }
       if (!inRange(durationMin, 0.01, SHARE_LIMITS.durationMin) || !inRange(weight, 0.01, SHARE_LIMITS.weight)) {

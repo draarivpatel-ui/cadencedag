@@ -849,7 +849,8 @@
   }
 
   function cleanDagTitle(title, fallback) {
-    const clean = String(title == null ? "" : title).replace(DAG_TITLE_BLOCKED, "").trim().slice(0, DAG_LIMITS.titleChars).trim();
+    const stripped = String(title == null ? "" : title).replace(DAG_TITLE_BLOCKED, "").trim();
+    const clean = Array.from(stripped).slice(0, DAG_LIMITS.titleChars).join("").trim();
     return clean || fallback;
   }
 
@@ -912,7 +913,7 @@
     }
     let payload;
     try {
-      payload = JSON.parse(new TextDecoder().decode(bytes));
+      payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch (_err) {
       return reject("This bookmark payload is corrupt.");
     }

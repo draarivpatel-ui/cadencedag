@@ -687,6 +687,8 @@
           if (!row) return;
           const id = row.getAttribute("data-task-id");
           if (id) {
+            if (ev.type === "keydown" && typeof ev.preventDefault === "function") ev.preventDefault();
+            if (ev.type === "keydown" && typeof ev.stopPropagation === "function") ev.stopPropagation();
             state.keyboardSelection = ev.type === "keydown" ? { kind: "row", id } : null;
             selectTask(id);
           }
@@ -1367,6 +1369,7 @@
     }
 
     function handleKey(ev) {
+      if (ev.defaultPrevented || ev.prevented) return;
       const key = String(ev.key || "");
       const target = ev.target;
       if ((ev.metaKey || ev.ctrlKey) && !ev.altKey) {

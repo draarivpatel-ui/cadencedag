@@ -707,6 +707,20 @@ test("Keys: Space toggles the timer except on fields and activatable controls", 
   assert.equal(ctrl.state.focus.running, false);
 });
 
+
+test("L510 keys: Space on a slack row selects it without toggling the timer", () => {
+  const { ctrl, byId, fireDoc } = harness();
+  const row = makeEl("tr");
+  row.setAttribute("data-task-id", "A5");
+  row.closest = (sel) => (sel === "tr[data-task-id]" ? row : null);
+  const ev = key(" ", { target: row, type: "keydown" });
+  byId.get("slack-table-body").dispatchEvent(ev);
+  assert.equal(ctrl.state.selectedTaskId, "A5");
+  fireDoc("keydown", ev);
+  assert.equal(ev.prevented, true, "row activation owns the Space key");
+  assert.equal(ctrl.state.focus.running, false, "selection must not reach the global timer shortcut");
+});
+
 test("Keys: ? opens the cheat sheet only outside text fields", () => {
   const { ctrl, byId } = harness();
   let opened = 0;
