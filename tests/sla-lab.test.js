@@ -1082,3 +1082,12 @@ test("SLA UI 07: the digest disclaimer is honest about being unkeyed", () => {
   const report = SlaLab.buildAuditReport(CHAIN, { workers: 1, trials: 2, seed: 1 });
   assert.ok(report.notes.join(" ").match(/not a signature/i));
 });
+
+test("SLA CSV regression: invisible Unicode formula prefixes are neutralized and negative numbers stay numeric", () => {
+  for (const input of ["\u200b=1+1", "\u00a0+2", " =3", "\u061c@sum", "\tx"]) {
+    const escaped = SlaLab.csvCell(input);
+    const first = escaped.charAt(0) === '"' ? escaped.charAt(1) : escaped.charAt(0);
+    assert.equal(first, "'", input);
+  }
+  assert.equal(SlaLab.csvCell(-2), "-2");
+});

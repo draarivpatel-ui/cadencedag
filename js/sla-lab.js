@@ -679,7 +679,9 @@
   // doubled internal quotes.
   function csvCell(value) {
     let s = String(value === null || value === undefined ? "" : value);
-    if (/^[=+\-@\t\r]/.test(s) || /^'+[=+\-@]/.test(s)) s = "'" + s;
+    const formula = /^[\t\r\n]/.test(s) || /^[\p{White_Space}\p{Cc}\p{Cf}\p{M}]*[=+\-@]/u.test(s)
+      || /^'+[\p{White_Space}\p{Cc}\p{Cf}\p{M}]*[=+\-@]/u.test(s);
+    if (typeof value !== 'number' && formula) s = "'" + s;
     if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
