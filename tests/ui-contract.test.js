@@ -117,6 +117,22 @@ test("UI 11: diagnostics JSON has stable keys across parameter changes", () => {
   assert.notEqual(a.workers, b.workers);
 });
 
+test("UI 15: mobile controls reserve 44px targets and interactive controls keep visible boundaries", () => {
+  assert.match(css, /--line-strong: #6b7280/);
+  assert.match(css, /\.icon-btn \{[\s\S]*?border: 1px solid var\(--line-strong\)/);
+  assert.match(css, /\.menu-item \{[\s\S]*?border: 1px solid var\(--line-strong\)/);
+  assert.match(css, /\.lens-btn \{[^}]*border: 1px solid var\(--line-strong\)/);
+  assert.match(css, /\.capybara-nook \{[\s\S]*?border: 1px solid var\(--line-strong\)/);
+  const mobile = css.slice(css.indexOf("@media (max-width: 640px)"));
+  assert.match(mobile, /input\[type="text"\], input\[type="number"\], input\[type="date"\], select,[\s\S]*?min-height: 44px/);
+  assert.match(mobile, /\.icon-btn \{ width: 44px; height: 44px; \}/);
+  assert.match(mobile, /\.pill-toggle \{ width: 44px; height: 44px; \}/);
+  assert.match(mobile, /input\[type="range"\] \{ height: 44px; \}/);
+  assert.match(css, /\.canvas-frame \{ flex: none; width: 100%; max-width: 100%;[^}]*overflow: auto/);
+  assert.match(css, /\.btn-shock \{[^}]*border-color: var\(--critical\)/);
+  assert.match(css, /\.stage > \.canvas-card, \.stage > \.rail \{ width: 100%; max-width: 100%; \}/);
+});
+
 /* ----------------------------- compliance ------------------------------- */
 
 test("UI 12: no em-dashes or en-dashes in shipped text files", () => {
