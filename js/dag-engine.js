@@ -810,14 +810,22 @@
       });
     }
     const deltas = samples.map((s) => s.deltaMin);
-    const maxDelta = Math.max(0, ...deltas);
-    const meanDelta = deltas.length ? deltas.reduce((a, b) => a + b, 0) / deltas.length : 0;
+    const maxDelta = deltas.reduce((m, d) => Math.max(m, d), 0);
+    // Average each term before summing. Deltas near Number.MAX_VALUE make the
+    // plain sum overflow to Infinity, which then divided by the count yields
+    // NaN and a blank "mean slip" readout. Dividing first keeps the mean
+    // finite and numerically identical for ordinary plans.
+    const meanDelta = deltas.length
+      ? deltas.reduce((sum, d) => sum + d / deltas.length, 0)
+      : 0;
     const absorbedCount = samples.filter((s) => s.deltaMin === 0).length;
     return {
       delayMin,
       baselineMakespanMin: baseline.projectMakespanMin,
       worstCaseMakespanMin: baseline.projectMakespanMin + maxDelta,
-      meanDeltaMin: Math.round(meanDelta * 1e6) / 1e6,
+      meanDeltaMin: Number.isFinite(meanDelta * 1e6)
+        ? Math.round(meanDelta * 1e6) / 1e6
+        : meanDelta,
       maxDeltaMin: maxDelta,
       absorbedCount,
       sampleCount: samples.length,

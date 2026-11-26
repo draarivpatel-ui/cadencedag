@@ -140,6 +140,12 @@ test("analyzeScheduleRisk is deterministic and labels itself honestly", () => {
   const b = Engine.analyzeScheduleRisk(DIAMOND, { delayMin: 25 });
   assert.deepEqual(a, b);
   assert.match(a.note, /not a Monte Carlo simulation/);
+  // Near MAX_VALUE deltas used to overflow the plain sum to Infinity, and
+  // Infinity divided by the sample count is NaN, which blanked the mean
+  // readout. The mean must stay finite at the numeric boundary too.
+  const extreme = Engine.analyzeScheduleRisk(DIAMOND, { delayMin: 1e308 });
+  assert.ok(Number.isFinite(extreme.meanDeltaMin), "meanDeltaMin = " + extreme.meanDeltaMin);
+  assert.ok(extreme.meanDeltaMin > 0);
 });
 
 test("analyzeScheduleRisk slack coverage is a fraction in [0,1]", () => {
