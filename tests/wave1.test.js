@@ -579,7 +579,7 @@ test("Wave 13: worker scheduling is described as heuristic, never globally optim
 
 test("Wave 13: README states the exact passing test count and lists the suites", () => {
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
-  assert.match(readme, /553 tests, 0 failed, 0 skipped, 0 cancelled/);
+  assert.match(readme, /554 tests, 0 failed, 0 skipped, 0 cancelled/);
   assert.match(readme, /twelve node:test files/);
   assert.equal(readme.includes("238 tests"), false, "the old count is gone once tests grow");
 });
