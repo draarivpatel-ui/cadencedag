@@ -76,7 +76,7 @@ Node.js 18 or newer is sufficient. No install is needed.
 npm test
 ```
 
-That expands to `node --test tests/*.test.js` and passes **555 tests, 0 failed, 0 skipped, 0 cancelled**:
+That expands to `node --test tests/*.test.js` and passes **556 tests, 0 failed, 0 skipped, 0 cancelled**:
 
 | Suite | Tests | Coverage |
 | --- | --- | --- |
@@ -93,6 +93,7 @@ That expands to `node --test tests/*.test.js` and passes **555 tests, 0 failed, 
 | `tests/dom-smoke.test.js` | 1 | Shipped HTML loaded into a DOM stub with every control exercised |
 | `tests/wave2.test.js` | 23 | Wave 2 regressions: crossover curves re-solved under active delay, disconnected islands, share-link cycles and size caps, fractional durations, restored prerequisites, split verification, timer queue rebase and exhaustion, corrupt and invalid restore states, stale shared-plan option, parked delay honesty, slip-aware delay sweep, sub-second ICS events |
 | `tests/l510-revamp.test.js` | 7 | Calendar-date, day-start and timezone boundaries, astral-safe share titles, malformed UTF-8 bookmark rejection, disabled-button contrast and functional text size |
+| `tests/social-metadata.test.js` | 1 | Social preview metadata, committed PNG dimensions and ASCII render script |
 
 Syntax verification:
 
@@ -173,7 +174,8 @@ js/ui-dag.js       SVG DAG, Gantt and worker swimlane renderers
 js/ui-sla.js       worker-lane SLA Gantt renderer
 js/app.js          controller, inspector, timer, shortcuts, sharing, exports
 cdg-audit.mjs      headless-Chromium audit at desktop and mobile viewports
-tests/             twelve node:test files
+scripts/og-preview.mjs  deterministic social preview renderer
+tests/             thirteen node:test files
 video/             demo narration and recording steps
 ```
 

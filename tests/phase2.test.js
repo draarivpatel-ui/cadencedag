@@ -126,7 +126,8 @@ test("UI 15: Phase 2 markup exposes every required new control with unique ids",
 test("UI 16: page still makes zero external network references after Phase 2", () => {
   assert.equal(/<script[^>]+src="https?:/.test(html), false);
   assert.equal(/<link[^>]+href="https?:/.test(html), false);
-  const strippedHtml = html.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "");
+  const socialMetadata = /<meta\s+(?:property|name)="(?:og|twitter):[^>]*>/g;
+  const strippedHtml = html.replace(socialMetadata, "").replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "");
   const strippedApp = appJs.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "");
   const strippedUi = uiJs.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, "");
   assert.equal(/https?:\/\//.test(strippedHtml), false);
